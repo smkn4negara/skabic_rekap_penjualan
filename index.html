@@ -347,8 +347,8 @@
 // Isi kedua nilai di bawah ini secara manual dengan Project URL dan
 // Anon (public) Key dari Supabase Anda. Jika dikosongkan (''), aplikasi
 // otomatis memakai penyimpanan bawaan sebagai cadangan.
-const SUPABASE_URL = '';
-const SUPABASE_ANON_KEY = '';
+const SUPABASE_URL = 'https://cwmcnlpukzelfyizyjlp.supabase.co';
+const SUPABASE_ANON_KEY = 'sb_publishable_WvJG886bNHseNHjPxdK4mw_N1P3XF-g';
 
 const DEFAULT_PASSWORD = 'skabic123';
 
@@ -1071,7 +1071,7 @@ function generateHarianPDF(tanggal, jurusanKey, entries){
   pdfHeader(doc, 'Rekap Keuangan Harian', `${formatTanggalPanjang(tanggal)} — ${jurusanLabelFor(jurusanKey)}`);
 
   const rows = entries.map(e => {
-    const row = [jMap[e.jurusan].label, formatRp(e.kotor), formatRp(e.untung)];
+    const row = [jMap[e.jurusan].label, e.subJurusan || '-', formatRp(e.kotor), formatRp(e.untung)];
     KATEGORI_POTONGAN.forEach(k=>{
       row.push(`${entryFieldPercent(e,k.key)}%  ${formatRp(entryFieldNominal(e,k.key))}`);
     });
@@ -1080,7 +1080,7 @@ function generateHarianPDF(tanggal, jurusanKey, entries){
   const totalKotor = entries.reduce((s,e)=>s+e.kotor,0);
   const totalUntung = entries.reduce((s,e)=>s+e.untung,0);
   if(entries.length){
-    const totalRow = ['TOTAL', formatRp(totalKotor), formatRp(totalUntung)];
+    const totalRow = ['TOTAL', '', formatRp(totalKotor), formatRp(totalUntung)];
     KATEGORI_POTONGAN.forEach(k=>{
       const total = entries.reduce((s,e)=>s+entryFieldNominal(e,k.key),0);
       totalRow.push(formatRp(total));
@@ -1088,12 +1088,12 @@ function generateHarianPDF(tanggal, jurusanKey, entries){
     rows.push(totalRow);
   }
 
-  const head = [['Jurusan','Omzet','Laba Bersih', ...KATEGORI_POTONGAN.map(k=>k.short)]];
+  const head = [['Jurusan','Sub Menu','Omzet','Laba Bersih', ...KATEGORI_POTONGAN.map(k=>k.short)]];
 
   doc.autoTable({
     startY: 46,
     head,
-    body: rows.length ? rows : [['Tidak ada data', ...Array(2+KATEGORI_POTONGAN.length).fill('-')]],
+    body: rows.length ? rows : [['Tidak ada data', ...Array(3+KATEGORI_POTONGAN.length).fill('-')]],
     theme: 'grid',
     headStyles:{ fillColor:[11,42,69], textColor:255, fontSize:8.5 },
     bodyStyles:{ fontSize:8 },
@@ -1156,7 +1156,57 @@ function generateBulananPDF(bulanStr, jurusanKey, entries){
     }
   });
 
-  const y2 = doc.lastAutoTable.finalY + 10;
+  // --- Rincian per Sub Menu ---
+  const subAgg = {};
+  const subKey = (jk, sub)=> jk + '||' + (sub || '');
+  const newSubBucket = ()=>{ const b = { jumlah:0, kotor:0, untung:0 }; KATEGORI_POTONGAN.forEach(k=>{ b[k.key]=0; }); return b; };
+  jurusanList.forEach(j=>{
+    (j.subs||[]).forEach(s=>{ subAgg[subKey(j.key, s)] = newSubBucket(); });
+  });
+  entries.forEach(e=>{
+    const key = subKey(e.jurusan, e.subJurusan);
+    if(!subAgg[key]) subAgg[key] = newSubBucket();
+    const b = subAgg[key];
+    b.jumlah++; b.kotor+=e.kotor; b.untung+=e.untung;
+    KATEGORI_POTONGAN.forEach(k=>{ b[k.key] += entryFieldNominal(e,k.key); });
+  });
+  const subRows = [];
+  jurusanList.forEach(j=>{
+    const keys = [...(j.subs||[]).map(s=>subKey(j.key,s))];
+    if(subAgg[subKey(j.key,'')]) keys.push(subKey(j.key,''));
+    keys.forEach(key=>{
+      const sub = key.split('||')[1];
+      const b = subAgg[key];
+      const row = [j.label, sub || 'Tanpa sub menu', String(b.jumlah), formatRp(b.kotor), formatRp(b.untung)];
+      KATEGORI_POTONGAN.forEach(k=> row.push(formatRp(b[k.key])));
+      subRows.push(row);
+    });
+  });
+  const subTotalRow = ['TOTAL', '', String(entries.length), formatRp(grandKotor), formatRp(grandUntung)];
+  KATEGORI_POTONGAN.forEach(k=> subTotalRow.push(formatRp(grandByKat[k.key])));
+  subRows.push(subTotalRow);
+
+  let ySub = doc.lastAutoTable.finalY + 10;
+  if(ySub > doc.internal.pageSize.getHeight() - 40){ doc.addPage(); ySub = 20; }
+  doc.setFont('helvetica','bold'); doc.setFontSize(11); doc.setTextColor(30,30,30);
+  doc.text('Rincian per Sub Menu', 14, ySub);
+  doc.autoTable({
+    startY: ySub + 4,
+    head: [['Jurusan','Sub Menu','Trx','Omzet','Laba Bersih', ...KATEGORI_POTONGAN.map(k=>k.short)]],
+    body: subRows,
+    theme: 'grid',
+    headStyles:{ fillColor:[11,42,69], textColor:255, fontSize:8 },
+    bodyStyles:{ fontSize:7.8 },
+    didParseCell: (data)=>{
+      if(data.row.index === subRows.length-1 && data.section==='body'){
+        data.cell.styles.fontStyle = 'bold';
+        data.cell.styles.fillColor = [228,243,241];
+      }
+    }
+  });
+
+  let y2 = doc.lastAutoTable.finalY + 10;
+  if(y2 > doc.internal.pageSize.getHeight() - 40){ doc.addPage(); y2 = 20; }
   doc.setFont('helvetica','bold'); doc.setFontSize(11); doc.setTextColor(30,30,30);
   doc.text('Rekap Harian dalam Bulan Ini', 14, y2);
 
