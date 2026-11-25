@@ -120,7 +120,22 @@
     display:block; font-size:11.5px; font-weight:600; color:var(--ink-soft);
     text-transform:uppercase; letter-spacing:0.5px; margin:0 0 8px;
   }
-  .jurusan-grid{ display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:6px;}
+  .jurusan-grid{ display:grid; grid-template-columns:1fr 1fr; gap:10px 8px; margin-bottom:6px; align-items:start;}
+  .jurusan-cell{ display:flex; flex-direction:column; gap:6px; }
+  .sub-list{ display:flex; flex-direction:column; gap:5px; }
+  .sub-opt{
+    display:flex; align-items:center; gap:7px; width:100%; text-align:left;
+    border:1.5px solid var(--paper-line); border-radius:9px; padding:7px 9px;
+    background:#fff; color:var(--ink-soft); cursor:pointer;
+    font-family:'Inter',sans-serif; font-size:11.5px; font-weight:600; line-height:1.25;
+    transition: border-color .15s, background .15s, color .15s;
+  }
+  .sub-opt::before{
+    content:''; width:12px; height:12px; border-radius:50%; flex-shrink:0;
+    border:1.5px solid #B9C4C4; background:#fff;
+  }
+  .sub-opt.selected{ border-color:var(--sel-color, var(--gold)); background:var(--sel-bg, var(--gold-soft)); color:var(--ink); }
+  .sub-opt.selected::before{ border-color:var(--sel-color, var(--gold)); background:var(--sel-color, var(--gold)); box-shadow: inset 0 0 0 2px #fff; }
   .jurusan-grid.has-error{ outline:1.5px dashed var(--danger); outline-offset:6px; border-radius:12px; }
   .field-error{ color:var(--danger); font-size:11.5px; font-weight:600; margin:0 0 14px; }
   input.has-error, select.has-error{ border-color:var(--danger) !important; background:#FBF0F0; }
@@ -332,8 +347,8 @@
 // Isi kedua nilai di bawah ini secara manual dengan Project URL dan
 // Anon (public) Key dari Supabase Anda. Jika dikosongkan (''), aplikasi
 // otomatis memakai penyimpanan bawaan sebagai cadangan.
-const SUPABASE_URL = 'https://cwmcnlpukzelfyizyjlp.supabase.co';
-const SUPABASE_ANON_KEY = 'sb_publishable_WvJG886bNHseNHjPxdK4mw_N1P3XF-g';
+const SUPABASE_URL = '';
+const SUPABASE_ANON_KEY = '';
 
 const DEFAULT_PASSWORD = 'skabic123';
 
@@ -346,13 +361,13 @@ const KATEGORI_POTONGAN = [
 ];
 
 const JURUSAN = [
-  { key:'hotel', label:'Perhotelan', color:'var(--hotel)', bg:'var(--hotel-bg)',
+  { key:'hotel', label:'Perhotelan', subs:['Mini Cafe','Laundry','Cuci Motor'], color:'var(--hotel)', bg:'var(--hotel-bg)',
     icon:`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4v16"/><path d="M2 8h17a3 3 0 013 3v9"/><path d="M2 17h22"/><path d="M6 8v9"/></svg>` },
-  { key:'kuliner', label:'Kuliner', color:'var(--kuliner)', bg:'var(--kuliner-bg)',
+  { key:'kuliner', label:'Kuliner', subs:['Mini Cafe','Roti'], color:'var(--kuliner)', bg:'var(--kuliner-bg)',
     icon:`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21a1 1 0 001-1v-5.4c0-.5.3-.9.73-1.1a4 4 0 00-2.14-7.6 5 5 0 00-9.18 0 4 4 0 00-2.14 7.6c.43.2.73.6.73 1.1V20a1 1 0 001 1z"/><path d="M6 17h12"/></svg>` },
-  { key:'kesehatan', label:'Layanan Kesehatan', color:'var(--kesehatan)', bg:'var(--kesehatan-bg)',
+  { key:'kesehatan', label:'Layanan Kesehatan', subs:['Produk Layanan Kesehatan','Jasa Layanan Kesehatan'], color:'var(--kesehatan)', bg:'var(--kesehatan-bg)',
     icon:`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>` },
-  { key:'farmasi', label:'Farmasi', color:'var(--farmasi)', bg:'var(--farmasi-bg)',
+  { key:'farmasi', label:'Farmasi', subs:['Produk Farmasi'], color:'var(--farmasi)', bg:'var(--farmasi-bg)',
     icon:`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.5 20.5 3.5 13.5a4.95 4.95 0 117-7l7 7a4.95 4.95 0 11-7 7Z"/><path d="M8.3 8.3l7.4 7.4"/></svg>` },
 ];
 const jMap = Object.fromEntries(JURUSAN.map(j=>[j.key,j]));
@@ -390,7 +405,7 @@ let state = {
   loggedInStaff: null,
   nipInput: '',
 
-  form: { jurusan:null, tanggal: todayStr(), kotor:'', untung:'' },
+  form: { jurusan:null, sub:null, tanggal: todayStr(), kotor:'', untung:'' },
   formErrors: {},
   filterJurusan: 'semua',
   dlMode: 'harian',
@@ -506,7 +521,7 @@ async function dbLoadEntriesFromSupabase(){
     if(error) throw error;
     state.entries = (data||[]).map(r=>{
       const obj = {
-        id: r.id, jurusan: r.jurusan, tanggal: r.tanggal,
+        id: r.id, jurusan: r.jurusan, subJurusan: r.sub_jurusan || null, tanggal: r.tanggal,
         kotor: Number(r.kotor), untung: Number(r.untung),
         nip: r.nip || null, namaPetugas: r.nama_petugas || null,
         createdAt: Number(r.created_at)
@@ -586,7 +601,7 @@ async function dbInsertEntry(entry){
   if(state.supabaseConnected){
     try{
       const payload = {
-        id: entry.id, jurusan: entry.jurusan, tanggal: entry.tanggal,
+        id: entry.id, jurusan: entry.jurusan, sub_jurusan: entry.subJurusan || null, tanggal: entry.tanggal,
         kotor: entry.kotor, untung: entry.untung,
         nip: entry.nip, nama_petugas: entry.namaPetugas, created_at: entry.createdAt
       };
@@ -605,7 +620,7 @@ async function dbUpdateEntry(id, fields){
   if(state.supabaseConnected){
     try{
       const payload = {
-        jurusan: fields.jurusan, tanggal: fields.tanggal,
+        jurusan: fields.jurusan, sub_jurusan: fields.subJurusan || null, tanggal: fields.tanggal,
         kotor: fields.kotor, untung: fields.untung
       };
       KATEGORI_POTONGAN.forEach(k=>{
@@ -790,9 +805,24 @@ function logoutStaff(){ state.loggedInStaff = null; render(); }
 
 /* ============ INPUT FORM ============ */
 function selectJurusan(key){
-  state.form.jurusan = key;
-  if(state.formErrors.jurusan) delete state.formErrors.jurusan;
+  if(state.form.jurusan !== key){
+    state.form.jurusan = key;
+    const subs = jMap[key].subs || [];
+    state.form.sub = subs.length === 1 ? subs[0] : null;
+  }
+  delete state.formErrors.jurusan;
+  delete state.formErrors.sub;
   render();
+}
+function selectSub(key, name){
+  state.form.jurusan = key;
+  state.form.sub = name;
+  delete state.formErrors.jurusan;
+  delete state.formErrors.sub;
+  render();
+}
+function entryJurusanTitle(e){
+  return jMap[e.jurusan].label + (e.subJurusan ? ' · ' + e.subJurusan : '');
 }
 function updateField(field, val){
   state.form[field] = val;
@@ -821,6 +851,7 @@ async function submitEntry(){
   const f = state.form;
   const errors = {};
   if(!f.jurusan) errors.jurusan = 'Pilih salah satu jurusan terlebih dahulu.';
+  else if(!f.sub) errors.sub = 'Pilih salah satu sub menu terlebih dahulu.';
   if(!f.tanggal) errors.tanggal = 'Tanggal wajib diisi.';
   const kotor = Number(f.kotor);
   const untung = Number(f.untung);
@@ -830,14 +861,14 @@ async function submitEntry(){
   if(Object.keys(errors).length > 0){
     state.formErrors = errors;
     render();
-    showToast(errors.jurusan ? 'Pilih jurusan terlebih dahulu sebelum menyimpan' : 'Lengkapi semua isian sebelum menyimpan');
+    showToast(errors.jurusan ? 'Pilih jurusan terlebih dahulu sebelum menyimpan' : errors.sub ? 'Pilih sub menu terlebih dahulu sebelum menyimpan' : 'Lengkapi semua isian sebelum menyimpan');
     return;
   }
 
   state.formErrors = {};
   const breakdown = computeBreakdown(untung);
   const newEntry = {
-    id: uid(), jurusan: f.jurusan, tanggal: f.tanggal, kotor, untung,
+    id: uid(), jurusan: f.jurusan, subJurusan: f.sub, tanggal: f.tanggal, kotor, untung,
     nip: state.loggedInStaff ? state.loggedInStaff.nip : null,
     namaPetugas: state.loggedInStaff ? state.loggedInStaff.nama : null,
     createdAt: Date.now()
@@ -849,7 +880,7 @@ async function submitEntry(){
   state.entries.push(newEntry);
   await dbInsertEntry(newEntry);
   showToast('Data berhasil disimpan');
-  state.form = { jurusan:null, tanggal: f.tanggal, kotor:'', untung:'' };
+  state.form = { jurusan:null, sub:null, tanggal: f.tanggal, kotor:'', untung:'' };
   render();
 }
 
@@ -916,7 +947,7 @@ function startEditEntry(id){
   const e = state.entries.find(x=>x.id===id);
   if(!e) return;
   state.adminEditId = id;
-  state.adminEditForm = { jurusan:e.jurusan, tanggal:e.tanggal, kotor:String(Math.round(e.kotor)), untung:String(Math.round(e.untung)) };
+  state.adminEditForm = { jurusan:e.jurusan, sub:e.subJurusan || '', tanggal:e.tanggal, kotor:String(Math.round(e.kotor)), untung:String(Math.round(e.untung)) };
   render();
 }
 function cancelEditEntry(){ state.adminEditId=null; state.adminEditForm=null; render(); }
@@ -929,7 +960,7 @@ async function saveEditEntry(){
   const idx = state.entries.findIndex(x=>x.id===state.adminEditId);
   if(idx===-1) return;
   const breakdown = computeBreakdown(untung);
-  const updated = { ...state.entries[idx], jurusan:f.jurusan, tanggal:f.tanggal, kotor, untung };
+  const updated = { ...state.entries[idx], jurusan:f.jurusan, subJurusan:f.sub || null, tanggal:f.tanggal, kotor, untung };
   KATEGORI_POTONGAN.forEach(k=>{
     updated[k.key+'Percent'] = breakdown[k.key].percent;
     updated[k.key+'Nominal'] = breakdown[k.key].nominal;
@@ -1245,16 +1276,24 @@ function renderInputView(mv){
 
     <div class="card">
       <label class="field-label">Pilih Jurusan</label>
-      <div class="jurusan-grid ${state.formErrors.jurusan?'has-error':''}" id="jurusan-grid">
+      <div class="jurusan-grid ${(state.formErrors.jurusan||state.formErrors.sub)?'has-error':''}" id="jurusan-grid">
         ${JURUSAN.map(j=>`
-          <div class="jurusan-opt ${state.form.jurusan===j.key?'selected':''}" data-j="${j.key}"
-               style="--sel-color:${j.color};--sel-bg:${j.bg}">
-            <div class="j-badge" style="background:${j.color}">${j.icon}</div>
-            <div class="j-name">${j.label}</div>
+          <div class="jurusan-cell" style="--sel-color:${j.color};--sel-bg:${j.bg}">
+            <div class="jurusan-opt ${state.form.jurusan===j.key?'selected':''}" data-j="${j.key}">
+              <div class="j-badge" style="background:${j.color}">${j.icon}</div>
+              <div class="j-name">${j.label}</div>
+            </div>
+            <div class="sub-list">
+              ${(j.subs||[]).map(s=>`
+                <button type="button" class="sub-opt ${(state.form.jurusan===j.key && state.form.sub===s)?'selected':''}" data-sub-j="${j.key}" data-sub-name="${s}">${s}</button>
+              `).join('')}
+            </div>
           </div>
         `).join('')}
       </div>
-      ${state.formErrors.jurusan ? `<p class="field-error" id="error-jurusan">${state.formErrors.jurusan}</p>` : `<div style="height:16px"></div>`}
+      ${state.formErrors.jurusan ? `<p class="field-error" id="error-jurusan">${state.formErrors.jurusan}</p>`
+        : state.formErrors.sub ? `<p class="field-error" id="error-sub">${state.formErrors.sub}</p>`
+        : `<div style="height:16px"></div>`}
 
       <div class="field">
         <label class="field-label">Tanggal Input</label>
@@ -1288,6 +1327,9 @@ function renderInputView(mv){
   document.getElementById('staff-logout-btn').addEventListener('click', logoutStaff);
   mv.querySelectorAll('[data-j]').forEach(el=>{
     el.addEventListener('click', ()=> selectJurusan(el.getAttribute('data-j')));
+  });
+  mv.querySelectorAll('[data-sub-j]').forEach(el=>{
+    el.addEventListener('click', ()=> selectSub(el.getAttribute('data-sub-j'), el.getAttribute('data-sub-name')));
   });
   document.getElementById('tanggal-input').addEventListener('change', e=> updateField('tanggal', e.target.value));
   bindMoneyInput(document.getElementById('kotor-input'), v=> updateField('kotor', v));
@@ -1405,7 +1447,7 @@ function renderRiwayatView(mv){
           <div class="entry-row">
             <div class="j-badge" style="background:${jMap[e.jurusan].color};width:28px;height:28px;">${jMap[e.jurusan].icon.replace('width="17" height="17"','width="14" height="14"')}</div>
             <div class="entry-info">
-              <div class="entry-jname">${jMap[e.jurusan].label}</div>
+              <div class="entry-jname">${entryJurusanTitle(e)}</div>
               ${renderEntryBreakdownHtml(e)}
             </div>
           </div>
@@ -1707,6 +1749,13 @@ function renderAdminEntryList(container){
                   </select>
                 </div>
                 <div class="field">
+                  <label class="field-label">Sub Menu</label>
+                  <select class="edit-sub">
+                    <option value="">Belum dipilih</option>
+                    ${(jMap[f.jurusan].subs||[]).map(s=>`<option value="${s}" ${f.sub===s?'selected':''}>${s}</option>`).join('')}
+                  </select>
+                </div>
+                <div class="field">
                   <label class="field-label">Tanggal</label>
                   <input type="date" class="edit-tanggal" value="${f.tanggal}">
                 </div>
@@ -1729,7 +1778,7 @@ function renderAdminEntryList(container){
             <div class="entry-row">
               <div class="j-badge" style="background:${jMap[e.jurusan].color};width:28px;height:28px;">${jMap[e.jurusan].icon.replace('width="17" height="17"','width="14" height="14"')}</div>
               <div class="entry-info">
-                <div class="entry-jname">${jMap[e.jurusan].label}</div>
+                <div class="entry-jname">${entryJurusanTitle(e)}</div>
                 ${renderEntryBreakdownHtml(e)}
               </div>
               <div class="entry-actions">
@@ -1758,7 +1807,13 @@ function renderAdminEntryList(container){
     btn.addEventListener('click', cancelEditEntry);
   });
   container.querySelectorAll('.edit-form[data-edit-id]').forEach(form=>{
-    form.querySelector('.edit-jurusan').addEventListener('change', e=> updateEditForm('jurusan', e.target.value));
+    form.querySelector('.edit-jurusan').addEventListener('change', e=>{
+      updateEditForm('jurusan', e.target.value);
+      updateEditForm('sub', '');
+      form.querySelector('.edit-sub').innerHTML = '<option value="">Belum dipilih</option>' +
+        (jMap[e.target.value].subs||[]).map(s=>`<option value="${s}">${s}</option>`).join('');
+    });
+    form.querySelector('.edit-sub').addEventListener('change', e=> updateEditForm('sub', e.target.value));
     form.querySelector('.edit-tanggal').addEventListener('change', e=> updateEditForm('tanggal', e.target.value));
     bindMoneyInput(form.querySelector('.edit-kotor'), v=> updateEditForm('kotor', v));
     bindMoneyInput(form.querySelector('.edit-untung'), v=> updateEditForm('untung', v));
