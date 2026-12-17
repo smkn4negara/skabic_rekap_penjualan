@@ -10,6 +10,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <style>
   :root{
     --ink:#182B33;
@@ -208,6 +209,8 @@
     padding:10px 14px; margin-bottom:14px; font-size:12.5px;
   }
   .staff-banner b{ color:var(--btn-teal-dark); }
+  .staff-name{ font-family:'Manrope',sans-serif; font-weight:700; font-size:17px; line-height:1.25; color:var(--btn-teal-dark); letter-spacing:-0.01em; }
+  .staff-nip{ font-family:'Inter',sans-serif; font-weight:300; font-size:11px; line-height:1.3; color:var(--ink-soft); letter-spacing:0.06em; margin-top:2px; }
 
   /* ---------- Riwayat ---------- */
   .filter-row{ display:flex; gap:8px; margin-bottom:14px; }
@@ -332,6 +335,19 @@
   .db-status.connected .dot2{ background:#2F9165; }
   .db-status.disconnected .dot2{ background:#C99A46; }
 
+  .conn-banner{
+    display:flex; align-items:center; justify-content:space-between; gap:10px;
+    padding:10px 14px; font-size:12px; font-weight:600; line-height:1.4;
+  }
+  .conn-banner.err{ background:#FBE4E1; color:#8C2A1E; border-bottom:1px solid #F0C4BE; }
+  .conn-banner.warn{ background:#FBF0E0; color:#8A5A1E; border-bottom:1px solid #EBD3A8; }
+  .conn-banner button{
+    flex-shrink:0; border:0; border-radius:8px; padding:7px 11px; font-size:11.5px; font-weight:700;
+    background:#0E4B47; color:#fff; cursor:pointer; font-family:inherit;
+  }
+  .conn-banner .msg-detail{ display:block; font-weight:500; opacity:.85; font-size:11px; word-break:break-word; }
+  .btn-primary:disabled{ opacity:.6; cursor:not-allowed; }
+
   .percent-total-note{
     font-size:11.5px; font-weight:700; padding:8px 12px; border-radius:9px; margin:4px 0 12px;
   }
@@ -363,7 +379,7 @@ const KATEGORI_POTONGAN = [
 const JURUSAN = [
   { key:'hotel', label:'Perhotelan', subs:['Mini Cafe','Laundry','Cuci Motor'], color:'var(--hotel)', bg:'var(--hotel-bg)',
     icon:`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4v16"/><path d="M2 8h17a3 3 0 013 3v9"/><path d="M2 17h22"/><path d="M6 8v9"/></svg>` },
-  { key:'kuliner', label:'Kuliner', subs:['Mini Cafe','Roti'], color:'var(--kuliner)', bg:'var(--kuliner-bg)',
+  { key:'kuliner', label:'Kuliner', subs:['Mini Cafe','Roti','Pastry & Bakery','Catering'], color:'var(--kuliner)', bg:'var(--kuliner-bg)',
     icon:`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21a1 1 0 001-1v-5.4c0-.5.3-.9.73-1.1a4 4 0 00-2.14-7.6 5 5 0 00-9.18 0 4 4 0 00-2.14 7.6c.43.2.73.6.73 1.1V20a1 1 0 001 1z"/><path d="M6 17h12"/></svg>` },
   { key:'kesehatan', label:'Layanan Kesehatan', subs:['Produk Layanan Kesehatan','Jasa Layanan Kesehatan'], color:'var(--kesehatan)', bg:'var(--kesehatan-bg)',
     icon:`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>` },
@@ -401,6 +417,11 @@ let state = {
   passwordInput: '',
   supabaseClient: null,
   supabaseConnected: false,
+  supabaseConfigured: false,
+  connectError: '',
+  syncError: '',
+  lastSync: null,
+  submitting: false,
 
   loggedInStaff: null,
   nipInput: '',
@@ -412,6 +433,8 @@ let state = {
   dlTanggal: todayStr(),
   dlBulan: currentMonthStr(),
   dlJurusan: 'semua',
+  dlDari: currentMonthStr()+'-01',
+  dlSampai: todayStr(),
   dlResult: null,
 
   adminEditId: null,
@@ -426,6 +449,13 @@ let state = {
   adminStaffEditForm: null,
 };
 
+function esc(v){
+  return String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+}
+function errMsg(e){
+  if(!e) return 'Kesalahan tidak diketahui';
+  return String(e.message || e.details || e.hint || e.code || e);
+}
 function todayStr(){
   const d = new Date();
   const off = d.getTimezoneOffset();
@@ -490,15 +520,18 @@ function entryFieldNominal(e, key){
 async function connectSupabase(url, key){
   if(!url || !key) return false;
   try{
+    if(!window.supabase || !window.supabase.createClient) throw new Error('Library Supabase gagal dimuat (cek koneksi internet).');
     const { createClient } = window.supabase;
     const client = createClient(url, key);
     const { error } = await client.from('skabic_settings').select('id').limit(1);
     if(error) throw error;
     state.supabaseClient = client;
     state.supabaseConnected = true;
+    state.connectError = '';
     return true;
   }catch(e){
     state.supabaseConnected = false;
+    state.connectError = errMsg(e);
     console.error('Gagal terhubung ke Supabase:', e);
     return false;
   }
@@ -516,10 +549,18 @@ function percentagesFromSettingsRow(row){
 
 async function dbLoadEntriesFromSupabase(){
   try{
-    const { data, error } = await state.supabaseClient
-      .from('skabic_entries').select('*').order('tanggal', { ascending:false });
-    if(error) throw error;
-    state.entries = (data||[]).map(r=>{
+    const rows = [];
+    const PAGE = 1000;
+    for(let from=0; ; from+=PAGE){
+      const { data, error } = await state.supabaseClient
+        .from('skabic_entries').select('*')
+        .order('tanggal', { ascending:false }).order('created_at', { ascending:false }).order('id', { ascending:true })
+        .range(from, from+PAGE-1);
+      if(error) throw error;
+      rows.push(...(data||[]));
+      if(!data || data.length < PAGE) break;
+    }
+    state.entries = rows.map(r=>{
       const obj = {
         id: r.id, jurusan: r.jurusan, subJurusan: r.sub_jurusan || null, tanggal: r.tanggal,
         kotor: Number(r.kotor), untung: Number(r.untung),
@@ -532,9 +573,11 @@ async function dbLoadEntriesFromSupabase(){
       });
       return obj;
     });
+    return true;
   }catch(e){
-    showToast('Gagal memuat data dari Supabase');
-    state.entries = [];
+    state.syncError = 'Gagal memuat data transaksi: ' + errMsg(e);
+    console.error(e);
+    return false;
   }
 }
 async function dbLoadSettingsFromSupabase(){
@@ -545,10 +588,12 @@ async function dbLoadSettingsFromSupabase(){
     state.logo = data && data.logo ? data.logo : null;
     state.percentages = percentagesFromSettingsRow(data);
     state.password = data && data.password ? data.password : DEFAULT_PASSWORD;
+    return true;
   }catch(e){
-    state.logo = null;
-    state.percentages = Object.fromEntries(KATEGORI_POTONGAN.map(k=>[k.key, k.def]));
-    state.password = DEFAULT_PASSWORD;
+    /* Jangan reset password/persentase ke bawaan saat gagal memuat */
+    state.syncError = 'Gagal memuat pengaturan: ' + errMsg(e);
+    console.error(e);
+    return false;
   }
 }
 async function dbLoadStaffFromSupabase(){
@@ -557,7 +602,12 @@ async function dbLoadStaffFromSupabase(){
       .from('skabic_staff').select('*').order('nama', { ascending:true });
     if(error) throw error;
     state.staffList = (data||[]).map(r=>({ id:r.id, nip:String(r.nip), nama:r.nama }));
-  }catch(e){ state.staffList = []; }
+    return true;
+  }catch(e){
+    state.syncError = 'Gagal memuat data petugas: ' + errMsg(e);
+    console.error(e);
+    return false;
+  }
 }
 async function dbLoadEntriesFromLocal(){
   try{
@@ -586,15 +636,28 @@ async function dbLoadStaffFromLocal(){
   }catch(e){ state.staffList = []; }
 }
 
+/* Pastikan koneksi Supabase siap sebelum menulis. Jika URL/Key sudah diisi tetapi
+   koneksi sedang gagal, coba sambungkan ulang; jika tetap gagal, tulis DIBATALKAN
+   (tidak lagi diam-diam disimpan di penyimpanan lokal). */
+async function ensureWritable(){
+  if(!state.supabaseConfigured) return true;
+  if(state.supabaseConnected) return true;
+  const ok = await connectSupabase(SUPABASE_URL, SUPABASE_ANON_KEY);
+  if(ok){ await refreshData(true); return true; }
+  showToast('Tidak terhubung ke database. Data TIDAK disimpan. ' + state.connectError);
+  render();
+  return false;
+}
+function hasLocalStore(){ return typeof window.storage !== 'undefined' && window.storage && typeof window.storage.set === 'function'; }
 async function persistEntries(){
-  if(!state.supabaseConnected){
-    try{ await window.storage.set('skabic-entries', JSON.stringify(state.entries), true); }
-    catch(e){ showToast('Gagal menyimpan ke server, coba lagi.'); }
-  }
+  if(!hasLocalStore()){ showToast('Penyimpanan tidak tersedia. Isi URL & Key Supabase agar data tersimpan.'); return false; }
+  try{ await window.storage.set('skabic-entries', JSON.stringify(state.entries), true); return true; }
+  catch(e){ showToast('Gagal menyimpan, coba lagi.'); return false; }
 }
 async function persistStaffLocal(){
-  try{ await window.storage.set('skabic-staff', JSON.stringify(state.staffList), true); }
-  catch(e){ showToast('Gagal menyimpan data login'); }
+  if(!hasLocalStore()){ showToast('Penyimpanan tidak tersedia. Isi URL & Key Supabase agar data tersimpan.'); return false; }
+  try{ await window.storage.set('skabic-staff', JSON.stringify(state.staffList), true); return true; }
+  catch(e){ showToast('Gagal menyimpan data login'); return false; }
 }
 
 async function dbInsertEntry(entry){
@@ -611,9 +674,10 @@ async function dbInsertEntry(entry){
       });
       const { error } = await state.supabaseClient.from('skabic_entries').insert(payload);
       if(error) throw error;
-    }catch(e){ showToast('Gagal menyimpan ke Supabase'); }
+      return true;
+    }catch(e){ console.error(e); showToast('Gagal menyimpan ke Supabase: ' + errMsg(e)); return false; }
   }else{
-    await persistEntries();
+    return await persistEntries();
   }
 }
 async function dbUpdateEntry(id, fields){
@@ -629,9 +693,10 @@ async function dbUpdateEntry(id, fields){
       });
       const { error } = await state.supabaseClient.from('skabic_entries').update(payload).eq('id', id);
       if(error) throw error;
-    }catch(e){ showToast('Gagal memperbarui data di Supabase'); }
+      return true;
+    }catch(e){ console.error(e); showToast('Gagal memperbarui data di Supabase: ' + errMsg(e)); return false; }
   }else{
-    await persistEntries();
+    return await persistEntries();
   }
 }
 async function dbDeleteEntry(id){
@@ -639,9 +704,10 @@ async function dbDeleteEntry(id){
     try{
       const { error } = await state.supabaseClient.from('skabic_entries').delete().eq('id', id);
       if(error) throw error;
-    }catch(e){ showToast('Gagal menghapus data di Supabase'); }
+      return true;
+    }catch(e){ console.error(e); showToast('Gagal menghapus data di Supabase: ' + errMsg(e)); return false; }
   }else{
-    await persistEntries();
+    return await persistEntries();
   }
 }
 async function dbSaveSettings(fields){
@@ -656,8 +722,9 @@ async function dbSaveSettings(fields){
       const { error } = await state.supabaseClient.from('skabic_settings').upsert(payload);
       if(error) throw error;
       return true;
-    }catch(e){ showToast('Gagal menyimpan pengaturan ke Supabase'); return false; }
+    }catch(e){ console.error(e); showToast('Gagal menyimpan pengaturan ke Supabase: ' + errMsg(e)); return false; }
   }else{
+    if(!hasLocalStore()){ showToast('Penyimpanan tidak tersedia. Isi URL & Key Supabase agar data tersimpan.'); return false; }
     try{
       if('logo' in fields){
         if(fields.logo) await window.storage.set('skabic-logo', fields.logo, true);
@@ -677,10 +744,9 @@ async function dbInsertStaff(staff){
       });
       if(error) throw error;
       return true;
-    }catch(e){ showToast('Gagal menyimpan data login ke Supabase (NIP mungkin sudah terdaftar)'); return false; }
+    }catch(e){ console.error(e); showToast('Gagal menyimpan data login (NIP mungkin sudah terdaftar): ' + errMsg(e)); return false; }
   }else{
-    await persistStaffLocal();
-    return true;
+    return await persistStaffLocal();
   }
 }
 async function dbUpdateStaff(id, fields){
@@ -689,10 +755,9 @@ async function dbUpdateStaff(id, fields){
       const { error } = await state.supabaseClient.from('skabic_staff').update({ nip:fields.nip, nama:fields.nama }).eq('id', id);
       if(error) throw error;
       return true;
-    }catch(e){ showToast('Gagal memperbarui data login di Supabase'); return false; }
+    }catch(e){ console.error(e); showToast('Gagal memperbarui data login: ' + errMsg(e)); return false; }
   }else{
-    await persistStaffLocal();
-    return true;
+    return await persistStaffLocal();
   }
 }
 async function dbDeleteStaff(id){
@@ -700,9 +765,10 @@ async function dbDeleteStaff(id){
     try{
       const { error } = await state.supabaseClient.from('skabic_staff').delete().eq('id', id);
       if(error) throw error;
-    }catch(e){ showToast('Gagal menghapus data login di Supabase'); }
+      return true;
+    }catch(e){ console.error(e); showToast('Gagal menghapus data login: ' + errMsg(e)); return false; }
   }else{
-    await persistStaffLocal();
+    return await persistStaffLocal();
   }
 }
 async function saveLogo(dataUrl){ return dbSaveSettings({ logo:dataUrl }); }
@@ -744,37 +810,108 @@ async function handleLogoUpload(file){
   }catch(e){ showToast('Gagal memproses gambar'); }
 }
 
+const SESSION_KEY = 'skabic-session';
+const SESSION_TTL = 12*60*60*1000;
+function saveSession(staff){
+  try{ localStorage.setItem(SESSION_KEY, JSON.stringify({ nip: staff.nip, exp: Date.now()+SESSION_TTL })); }catch(e){}
+}
+function clearSession(){ try{ localStorage.removeItem(SESSION_KEY); }catch(e){} }
+function restoreSession(){
+  try{
+    const raw = localStorage.getItem(SESSION_KEY);
+    if(!raw) return;
+    const d = JSON.parse(raw);
+    if(!d || !d.nip || d.exp < Date.now()){ clearSession(); return; }
+    const found = state.staffList.find(x=>x.nip===d.nip);
+    if(found) state.loggedInStaff = found; else clearSession();
+  }catch(e){}
+}
+
+function dataSignature(){
+  return JSON.stringify([state.entries, state.staffList, state.percentages, state.password, state.logo ? state.logo.length : 0]);
+}
+function userIsTyping(){
+  const el = document.activeElement;
+  if(!el) return false;
+  const tag = el.tagName;
+  return (tag==='INPUT' && el.type!=='button' && el.type!=='checkbox') || tag==='TEXTAREA' || tag==='SELECT';
+}
+function rebuildDlResult(){
+  if(!state.dlResult) return;
+  state.dlResult = computeDlResult(state.dlResult.type);
+}
+let refreshing = false;
+async function refreshData(force){
+  if(refreshing || state.loading) return;
+  if(!state.supabaseConfigured) return;
+  refreshing = true;
+  try{
+    if(!state.supabaseConnected){
+      const ok = await connectSupabase(SUPABASE_URL, SUPABASE_ANON_KEY);
+      if(!ok){ render(); return; }
+    }
+    const before = dataSignature();
+    state.syncError = '';
+    const r1 = await dbLoadEntriesFromSupabase();
+    const r2 = await dbLoadSettingsFromSupabase();
+    const r3 = await dbLoadStaffFromSupabase();
+    if(r1 && r2 && r3) state.lastSync = new Date();
+    if(state.loggedInStaff && !state.staffList.some(x=>x.nip===state.loggedInStaff.nip)){
+      state.loggedInStaff = null; clearSession();
+    }
+    const changed = before !== dataSignature();
+    if(changed){
+      rebuildDlResult();
+      state.settingsPercentInputs = state.adminEditId ? state.settingsPercentInputs : Object.fromEntries(KATEGORI_POTONGAN.map(k=>[k.key, String(state.percentages[k.key])]));
+    }
+    if(force || changed || state.syncError){
+      if(userIsTyping() || state.adminEditId || state.adminStaffEditId || state.submitting){
+        updateSummary(); updateBanner();
+      }else{
+        render();
+      }
+    }else{
+      updateSummary();
+    }
+  }finally{ refreshing = false; }
+}
+
 async function loadAll(){
   let supabaseReady = false;
-  const supabaseConfigured = !!(SUPABASE_URL && SUPABASE_ANON_KEY);
-  if(supabaseConfigured){
+  state.supabaseConfigured = !!(SUPABASE_URL && SUPABASE_ANON_KEY);
+  if(state.supabaseConfigured){
     supabaseReady = await connectSupabase(SUPABASE_URL, SUPABASE_ANON_KEY);
   }
   if(supabaseReady){
     await dbLoadEntriesFromSupabase();
     await dbLoadSettingsFromSupabase();
     await dbLoadStaffFromSupabase();
-  }else{
+    if(!state.syncError) state.lastSync = new Date();
+  }else if(!state.supabaseConfigured){
     await dbLoadEntriesFromLocal();
     await dbLoadSettingsFromLocal();
     await dbLoadStaffFromLocal();
   }
   state.settingsPercentInputs = Object.fromEntries(KATEGORI_POTONGAN.map(k=>[k.key, String(state.percentages[k.key])]));
+  restoreSession();
   state.loading = false;
   render();
-  if(supabaseConfigured && !supabaseReady){
-    setTimeout(()=> showToast('Gagal terhubung ke Supabase, memakai penyimpanan bawaan sementara.'), 300);
-  }
+  /* Muat ulang otomatis: tiap 15 detik, saat tab dibuka lagi, dan saat internet kembali */
+  setInterval(()=> refreshData(false), 15000);
+  setInterval(updateSummary, 30000);
+  document.addEventListener('visibilitychange', ()=>{ if(!document.hidden) refreshData(true); });
+  window.addEventListener('online', ()=> refreshData(true));
+  window.addEventListener('focus', ()=> refreshData(false));
 }
 
 /* ============ TOAST ============ */
 function showToast(msg){
-  const t = document.getElementById('toast');
-  if(!t) return;
+  let t = document.getElementById('toast');
+  if(!t){ t = document.createElement('div'); t.id = 'toast'; t.className = 'toast'; document.body.appendChild(t); }
   t.textContent = msg;
   t.classList.add('show');
   clearTimeout(window.__toastTimer);
-  window.__toastTimer = setTimeout(()=> t.classList.remove('show'), 2400);
+  window.__toastTimer = setTimeout(()=> t.classList.remove('show'), 3500);
 }
 
 /* ============ NAV ============ */
@@ -797,11 +934,12 @@ function submitNipLogin(){
     return;
   }
   state.loggedInStaff = found;
+  saveSession(found);
   state.nipInput = '';
   showToast('Selamat datang, ' + found.nama);
   render();
 }
-function logoutStaff(){ state.loggedInStaff = null; render(); }
+function logoutStaff(){ state.loggedInStaff = null; clearSession(); render(); }
 
 /* ============ INPUT FORM ============ */
 function selectJurusan(key){
@@ -848,20 +986,22 @@ function renderRpPreview(){
 }
 
 async function submitEntry(){
+  if(state.submitting) return;
   const f = state.form;
   const errors = {};
   if(!f.jurusan) errors.jurusan = 'Pilih salah satu jurusan terlebih dahulu.';
   else if(!f.sub) errors.sub = 'Pilih salah satu sub menu terlebih dahulu.';
-  if(!f.tanggal) errors.tanggal = 'Tanggal wajib diisi.';
+  if(!f.tanggal) errors.tanggal = 'Tanggal produksi wajib diisi.';
   const kotor = Number(f.kotor);
   const untung = Number(f.untung);
   if(f.kotor === '' || isNaN(kotor) || kotor < 0) errors.kotor = 'Omzet wajib diisi dengan angka yang benar.';
   if(f.untung === '' || isNaN(untung) || untung < 0) errors.untung = 'Laba Bersih wajib diisi dengan angka yang benar.';
+  else if(!errors.kotor && untung > kotor) errors.untung = 'Laba Bersih tidak boleh lebih besar dari Omzet.';
 
   if(Object.keys(errors).length > 0){
     state.formErrors = errors;
     render();
-    showToast(errors.jurusan ? 'Pilih jurusan terlebih dahulu sebelum menyimpan' : errors.sub ? 'Pilih sub menu terlebih dahulu sebelum menyimpan' : 'Lengkapi semua isian sebelum menyimpan');
+    showToast(errors.jurusan ? 'Pilih jurusan terlebih dahulu sebelum menyimpan' : errors.sub ? 'Pilih sub menu terlebih dahulu sebelum menyimpan' : errors.untung && errors.untung.indexOf('lebih besar')>-1 ? errors.untung : 'Lengkapi semua isian sebelum menyimpan');
     return;
   }
 
@@ -877,28 +1017,50 @@ async function submitEntry(){
     newEntry[k.key+'Percent'] = breakdown[k.key].percent;
     newEntry[k.key+'Nominal'] = breakdown[k.key].nominal;
   });
-  state.entries.push(newEntry);
-  await dbInsertEntry(newEntry);
-  showToast('Data berhasil disimpan');
-  state.form = { jurusan:null, sub:null, tanggal: f.tanggal, kotor:'', untung:'' };
-  render();
+  state.submitting = true;
+  const btn = document.getElementById('submit-btn');
+  if(btn){ btn.disabled = true; btn.textContent = 'Menyimpan…'; }
+  try{
+    if(!(await ensureWritable())) return;
+    const ok = await dbInsertEntry(newEntry);
+    if(!ok){
+      /* Gagal tersimpan: JANGAN tampil seolah-olah berhasil. Isian tetap dipertahankan. */
+      return;
+    }
+    state.entries.push(newEntry);
+    showToast('Data berhasil disimpan');
+    state.form = { jurusan:null, sub:null, tanggal: f.tanggal, kotor:'', untung:'' };
+  }finally{
+    state.submitting = false;
+    render();
+  }
 }
 
 /* ============ DOWNLOAD (Riwayat, publik) ============ */
 function setDlMode(mode){ state.dlMode = mode; state.dlResult = null; render(); }
 function setDlField(field, val){ state[field] = val; }
+function computeDlResult(mode){
+  let filtered;
+  if(mode === 'harian'){
+    filtered = state.entries.filter(e=>e.tanggal===state.dlTanggal);
+  }else if(mode === 'bulanan'){
+    filtered = state.entries.filter(e=> e.tanggal.slice(0,7)===state.dlBulan);
+  }else{
+    filtered = state.entries.filter(e=> e.tanggal >= state.dlDari && e.tanggal <= state.dlSampai);
+  }
+  if(state.dlJurusan!=='semua') filtered = filtered.filter(e=>e.jurusan===state.dlJurusan);
+  return { type:mode, entries:filtered };
+}
 function tampilkanDownloadPreview(){
   if(state.dlMode === 'harian'){
     if(!state.dlTanggal){ showToast('Pilih tanggal terlebih dahulu'); return; }
-    let filtered = state.entries.filter(e=>e.tanggal===state.dlTanggal);
-    if(state.dlJurusan!=='semua') filtered = filtered.filter(e=>e.jurusan===state.dlJurusan);
-    state.dlResult = { type:'harian', entries:filtered };
-  }else{
+  }else if(state.dlMode === 'bulanan'){
     if(!state.dlBulan){ showToast('Pilih bulan terlebih dahulu'); return; }
-    let filtered = state.entries.filter(e=> e.tanggal.slice(0,7)===state.dlBulan);
-    if(state.dlJurusan!=='semua') filtered = filtered.filter(e=>e.jurusan===state.dlJurusan);
-    state.dlResult = { type:'bulanan', entries:filtered };
+  }else{
+    if(!state.dlDari || !state.dlSampai){ showToast('Pilih tanggal awal dan tanggal akhir terlebih dahulu'); return; }
+    if(state.dlDari > state.dlSampai){ showToast('Tanggal awal tidak boleh setelah tanggal akhir'); return; }
   }
+  state.dlResult = computeDlResult(state.dlMode);
   render();
 }
 
@@ -929,6 +1091,11 @@ async function savePercentSetting(){
     if(isNaN(v) || v<0 || v>100){ showToast('Masukkan persentase antara 0-100 untuk semua kolom'); return; }
     values[k.key] = v;
   }
+  const total = Object.values(values).reduce((a,b)=>a+b,0);
+  if(Math.abs(total-100) > 0.0001){
+    if(!confirm('Total persentase saat ini '+total+'%, bukan 100%. Pembagian Laba Bersih tidak akan pas. Tetap simpan?')) return;
+  }
+  if(!(await ensureWritable())) return;
   const ok = await dbSaveSettings({ percentages: values });
   if(ok){ state.percentages = values; showToast('Persentase berhasil diperbarui'); }
   render();
@@ -938,6 +1105,7 @@ async function saveNewPassword(){
   if(!state.settingsPassNew || state.settingsPassNew.length<4){ showToast('Password baru minimal 4 karakter'); return; }
   if(state.settingsPassNew !== state.settingsPassNew2){ showToast('Konfirmasi password tidak cocok'); return; }
   const newPass = state.settingsPassNew;
+  if(!(await ensureWritable())) return;
   const ok = await dbSaveSettings({ password: newPass });
   if(ok){ state.password = newPass; showToast('Password admin berhasil diperbarui'); }
   state.settingsPassNew=''; state.settingsPassNew2='';
@@ -957,6 +1125,7 @@ async function saveEditEntry(){
   if(!f.jurusan || !f.tanggal || f.kotor==='' || f.untung===''){ showToast('Lengkapi semua isian'); return; }
   const kotor = Number(f.kotor), untung = Number(f.untung);
   if(isNaN(kotor) || kotor<0 || isNaN(untung) || untung<0){ showToast('Nominal tidak valid'); return; }
+  if(untung > kotor){ showToast('Laba Bersih tidak boleh lebih besar dari Omzet'); return; }
   const idx = state.entries.findIndex(x=>x.id===state.adminEditId);
   if(idx===-1) return;
   const breakdown = computeBreakdown(untung);
@@ -965,15 +1134,21 @@ async function saveEditEntry(){
     updated[k.key+'Percent'] = breakdown[k.key].percent;
     updated[k.key+'Nominal'] = breakdown[k.key].nominal;
   });
+  if(!(await ensureWritable())) return;
+  const ok = await dbUpdateEntry(state.adminEditId, updated);
+  if(!ok) return;
   state.entries[idx] = updated;
-  await dbUpdateEntry(state.adminEditId, updated);
   state.adminEditId=null; state.adminEditForm=null;
   showToast('Data berhasil diperbarui');
   render();
 }
 async function deleteEntryAdmin(id){
-  state.entries = state.entries.filter(e=>e.id!==id);
-  await dbDeleteEntry(id);
+  if(!(await ensureWritable())) return;
+  const backup = state.entries;
+  const next = state.entries.filter(e=>e.id!==id);
+  state.entries = next;
+  const ok = await dbDeleteEntry(id);
+  if(!ok){ state.entries = backup; render(); return; }
   showToast('Data dihapus');
   render();
 }
@@ -987,14 +1162,10 @@ async function addStaffHandler(){
   if(!nip || !nama){ showToast('Isi NIP dan Nama petugas'); return; }
   if(state.staffList.some(s=>s.nip===nip)){ showToast('NIP tersebut sudah terdaftar'); return; }
   const staff = { id: uid(), nip, nama, createdAt: Date.now() };
-  if(state.supabaseConnected){
-    const ok = await dbInsertStaff(staff);
-    if(!ok){ render(); return; }
-    state.staffList.push(staff);
-  }else{
-    state.staffList.push(staff);
-    await dbInsertStaff(staff);
-  }
+  if(!(await ensureWritable())) return;
+  const ok = await dbInsertStaff(staff);
+  if(!ok){ render(); return; }
+  state.staffList.push(staff);
   state.newStaffNip=''; state.newStaffNama='';
   showToast('Petugas berhasil ditambahkan');
   render();
@@ -1015,15 +1186,20 @@ async function saveStaffEdit(){
   if(state.staffList.some(s=> s.nip===nip && s.id!==state.adminStaffEditId)){ showToast('NIP sudah dipakai petugas lain'); return; }
   const idx = state.staffList.findIndex(x=>x.id===state.adminStaffEditId);
   if(idx===-1) return;
-  state.staffList[idx] = { ...state.staffList[idx], nip, nama };
-  await dbUpdateStaff(state.adminStaffEditId, state.staffList[idx]);
+  const updatedStaff = { ...state.staffList[idx], nip, nama };
+  if(!(await ensureWritable())) return;
+  const okS = await dbUpdateStaff(state.adminStaffEditId, updatedStaff);
+  if(!okS) return;
+  state.staffList[idx] = updatedStaff;
   state.adminStaffEditId=null; state.adminStaffEditForm=null;
   showToast('Data petugas berhasil diperbarui');
   render();
 }
 async function deleteStaffAdmin(id){
+  if(!(await ensureWritable())) return;
+  const okD = await dbDeleteStaff(id);
+  if(!okD) return;
   state.staffList = state.staffList.filter(s=>s.id!==id);
-  await dbDeleteStaff(id);
   showToast('Data petugas dihapus');
   render();
 }
@@ -1112,9 +1288,23 @@ function generateHarianPDF(tanggal, jurusanKey, entries){
 }
 
 function generateBulananPDF(bulanStr, jurusanKey, entries){
+  generatePeriodePDF({
+    title:'Rekap Keuangan Bulanan', periodLabel: formatBulanTahun(bulanStr),
+    dailyTitle:'Rekap Harian dalam Bulan Ini', totalLabel:'TOTAL BULAN INI',
+    fileName:`SKABIC-Bulanan-${bulanStr}-${jurusanKey}.pdf`
+  }, jurusanKey, entries);
+}
+function generateRentangPDF(dari, sampai, jurusanKey, entries){
+  generatePeriodePDF({
+    title:'Rekap Keuangan Rentang Tanggal', periodLabel: `${formatTanggalPendek(dari)} s/d ${formatTanggalPendek(sampai)}`,
+    dailyTitle:'Rekap Harian dalam Rentang Tanggal', totalLabel:'TOTAL PERIODE',
+    fileName:`SKABIC-Rentang-${dari}_sd_${sampai}-${jurusanKey}.pdf`
+  }, jurusanKey, entries);
+}
+function generatePeriodePDF(opt, jurusanKey, entries){
   const { jsPDF } = window.jspdf;
   const doc = new jsPDF({ orientation:'landscape' });
-  pdfHeader(doc, 'Rekap Keuangan Bulanan', `${formatBulanTahun(bulanStr)} — ${jurusanLabelFor(jurusanKey)}`);
+  pdfHeader(doc, opt.title, `${opt.periodLabel} — ${jurusanLabelFor(jurusanKey)}`);
 
   const jurusanList = jurusanKey==='semua' ? JURUSAN : [jMap[jurusanKey]];
   const aggJ = {};
@@ -1208,7 +1398,7 @@ function generateBulananPDF(bulanStr, jurusanKey, entries){
   let y2 = doc.lastAutoTable.finalY + 10;
   if(y2 > doc.internal.pageSize.getHeight() - 40){ doc.addPage(); y2 = 20; }
   doc.setFont('helvetica','bold'); doc.setFontSize(11); doc.setTextColor(30,30,30);
-  doc.text('Rekap Harian dalam Bulan Ini', 14, y2);
+  doc.text(opt.dailyTitle, 14, y2);
 
   const dateMap = {};
   entries.forEach(e=>{
@@ -1226,7 +1416,7 @@ function generateBulananPDF(bulanStr, jurusanKey, entries){
     return row;
   });
   if(dates.length){
-    const totalRowB = ['TOTAL BULAN INI', String(entries.length), formatRp(grandKotor), formatRp(grandUntung)];
+    const totalRowB = [opt.totalLabel, String(entries.length), formatRp(grandKotor), formatRp(grandUntung)];
     KATEGORI_POTONGAN.forEach(k=> totalRowB.push(formatRp(grandByKat[k.key])));
     rowsB.push(totalRowB);
   }
@@ -1250,15 +1440,116 @@ function generateBulananPDF(bulanStr, jurusanKey, entries){
   doc.text('Catatan: Pengembangan SKABIC Jurusan, Pemeliharaan Alat Jurusan, Kas Jurusan, Kas SKABIC, dan Pelaku Produksi dihitung dari Laba Bersih (bukan Omzet).', 14, doc.lastAutoTable.finalY + 8);
 
   pdfFooter(doc);
-  doc.save(`SKABIC-Bulanan-${bulanStr}-${jurusanKey}.pdf`);
+  doc.save(opt.fileName);
+}
+
+/* ============ EXCEL ============ */
+function generateExcel(opt, jurusanKey, entries){
+  if(typeof XLSX === 'undefined'){ showToast('Library Excel gagal dimuat. Periksa koneksi internet lalu muat ulang halaman.'); return; }
+  const jurusanList = jurusanKey==='semua' ? JURUSAN : [jMap[jurusanKey]];
+  const katHead = [];
+  KATEGORI_POTONGAN.forEach(k=>{ katHead.push(k.short+' (%)'); katHead.push(k.short+' (Rp)'); });
+  const sumKat = (list)=>{ const o={}; KATEGORI_POTONGAN.forEach(k=>{ o[k.key]=list.reduce((t,e)=>t+entryFieldNominal(e,k.key),0); }); return o; };
+  const sumRow = (label, list, extra)=>{
+    const k = sumKat(list);
+    return [...(extra||[]), label, list.length, list.reduce((t,e)=>t+e.kotor,0), list.reduce((t,e)=>t+e.untung,0), ...KATEGORI_POTONGAN.map(x=>k[x.key])];
+  };
+  const katShort = KATEGORI_POTONGAN.map(k=>k.short);
+
+  // Sheet 1: Ringkasan per Jurusan
+  const s1 = [[ 'SKABIC — Skanepa Business Center' ],[ opt.title ],[ opt.periodLabel + ' — ' + jurusanLabelFor(jurusanKey) ],[],
+    ['Jurusan','Trx','Omzet','Laba Bersih', ...katShort]];
+  jurusanList.forEach(j=> s1.push(sumRow(j.label, entries.filter(e=>e.jurusan===j.key))));
+  s1.push(sumRow('TOTAL', entries));
+
+  // Sheet 2: Rincian per Sub Menu
+  const s2 = [['Jurusan','Sub Menu','Trx','Omzet','Laba Bersih', ...katShort]];
+  jurusanList.forEach(j=>{
+    const subs = [...(j.subs||[])];
+    if(entries.some(e=>e.jurusan===j.key && !e.subJurusan)) subs.push('');
+    subs.forEach(sb=>{
+      const list = entries.filter(e=>e.jurusan===j.key && (e.subJurusan||'')===sb);
+      s2.push(sumRow(sb || 'Tanpa sub menu', list, [j.label]));
+    });
+  });
+  const t2 = sumRow('', entries, ['TOTAL']); s2.push(t2);
+
+  // Sheet 3: Rekap Harian
+  const dates = [...new Set(entries.map(e=>e.tanggal))].sort();
+  const s3 = [['Tanggal','Trx','Omzet','Laba Bersih', ...katShort]];
+  dates.forEach(d=> s3.push(sumRow(d, entries.filter(e=>e.tanggal===d))));
+  s3.push(sumRow(opt.totalLabel, entries));
+
+  // Sheet 4: Rincian Transaksi
+  const s4 = [['Tanggal Produksi','Jurusan','Sub Menu','Omzet','Laba Bersih', ...katHead, 'Nama Petugas','NIP']];
+  [...entries].sort((a,b)=> a.tanggal.localeCompare(b.tanggal) || a.createdAt-b.createdAt).forEach(e=>{
+    const row = [e.tanggal, jMap[e.jurusan].label, e.subJurusan||'', e.kotor, e.untung];
+    KATEGORI_POTONGAN.forEach(k=>{ row.push(entryFieldPercent(e,k.key)); row.push(entryFieldNominal(e,k.key)); });
+    row.push(e.namaPetugas||'', e.nip||'');
+    s4.push(row);
+  });
+
+  const wb = XLSX.utils.book_new();
+  const add = (rows, name, widths)=>{
+    const ws = XLSX.utils.aoa_to_sheet(rows);
+    ws['!cols'] = widths.map(w=>({ wch:w }));
+    XLSX.utils.book_append_sheet(wb, ws, name);
+  };
+  const nk = KATEGORI_POTONGAN.length;
+  add(s1, 'Ringkasan', [22,8,16,16, ...Array(nk).fill(18)]);
+  add(s2, 'Per Sub Menu', [20,26,8,16,16, ...Array(nk).fill(18)]);
+  add(s3, 'Rekap Harian', [18,8,16,16, ...Array(nk).fill(18)]);
+  add(s4, 'Rincian Transaksi', [16,20,26,16,16, ...Array(nk*2).fill(15), 22,16]);
+  XLSX.writeFile(wb, opt.fileName);
+}
+function excelOptFor(type){
+  if(type==='harian') return { title:'Rekap Keuangan Harian', periodLabel: formatTanggalPanjang(state.dlTanggal), totalLabel:'TOTAL HARI INI', fileName:`SKABIC-Harian-${state.dlTanggal}-${state.dlJurusan}.xlsx` };
+  if(type==='bulanan') return { title:'Rekap Keuangan Bulanan', periodLabel: formatBulanTahun(state.dlBulan), totalLabel:'TOTAL BULAN INI', fileName:`SKABIC-Bulanan-${state.dlBulan}-${state.dlJurusan}.xlsx` };
+  return { title:'Rekap Keuangan Rentang Tanggal', periodLabel: `${formatTanggalPendek(state.dlDari)} s/d ${formatTanggalPendek(state.dlSampai)}`, totalLabel:'TOTAL PERIODE', fileName:`SKABIC-Rentang-${state.dlDari}_sd_${state.dlSampai}-${state.dlJurusan}.xlsx` };
 }
 
 /* ============ RENDER: SHELL ============ */
+function monthlySummary(){
+  const bln = currentMonthStr();
+  let kotor = 0, untung = 0;
+  state.entries.forEach(e=>{ if(e.tanggal && e.tanggal.slice(0,7)===bln){ kotor += e.kotor; untung += e.untung; } });
+  return { kotor, untung };
+}
+function updateSummary(){
+  const sm = monthlySummary();
+  const a = document.getElementById('sum-omzet'), b = document.getElementById('sum-laba');
+  if(a) a.textContent = formatRp(sm.kotor);
+  if(b) b.textContent = formatRp(sm.untung);
+}
+function bannerHtml(){
+  if(state.loading) return '';
+  if(state.supabaseConfigured && !state.supabaseConnected){
+    return `<div class="conn-banner err"><div>Tidak terhubung ke database Supabase. Data baru TIDAK akan tersimpan.<span class="msg-detail">${esc(state.connectError)}</span></div><button data-retry="1">Coba Lagi</button></div>`;
+  }
+  if(state.supabaseConfigured && state.syncError){
+    return `<div class="conn-banner err"><div>Gagal menyegarkan data dari database.<span class="msg-detail">${esc(state.syncError)}</span></div><button data-retry="1">Coba Lagi</button></div>`;
+  }
+  if(!state.supabaseConfigured){
+    return `<div class="conn-banner warn"><div>URL &amp; Key Supabase belum diisi di kode HTML. Data tidak tersimpan permanen dan tidak terbagi ke perangkat lain.</div></div>`;
+  }
+  return '';
+}
+function updateBanner(){
+  const w = document.getElementById('conn-banner-wrap');
+  if(!w) return;
+  w.innerHTML = bannerHtml();
+  bindRetry();
+}
+function bindRetry(){
+  document.querySelectorAll('[data-retry]').forEach(b=> b.addEventListener('click', async ()=>{
+    b.disabled = true; b.textContent = 'Menghubungkan…';
+    await refreshData(true);
+    updateBanner();
+  }));
+}
 function render(){
   const root = document.getElementById('root');
-  const todayEntries = state.entries.filter(e=>e.tanggal===todayStr());
-  const todayKotor = todayEntries.reduce((s,e)=>s+e.kotor,0);
-  const todayUntung = todayEntries.reduce((s,e)=>s+e.untung,0);
+  const sm = monthlySummary();
 
   root.innerHTML = `
     <div class="topbar">
@@ -1267,18 +1558,19 @@ function render(){
         <p>Skanepa Business Center</p>
       </div>
       <div class="topbar-summary">
-        <div class="sum-card"><div class="lbl">Omzet Hari Ini</div><div class="val">${formatRp(todayKotor)}</div></div>
-        <div class="sum-card"><div class="lbl">Laba Bersih Hari Ini</div><div class="val">${formatRp(todayUntung)}</div></div>
+        <div class="sum-card"><div class="lbl">Omzet Bulan Ini</div><div class="val" id="sum-omzet">${formatRp(sm.kotor)}</div></div>
+        <div class="sum-card"><div class="lbl">Laba Bersih Bulan Ini</div><div class="val" id="sum-laba">${formatRp(sm.untung)}</div></div>
       </div>
     </div>
+    <div id="conn-banner-wrap">${bannerHtml()}</div>
     <div class="top-tabs">
       <button class="nav-btn ${state.currentView==='input'?'active':''}" data-nav="input">${ICONS.input}<span>Input</span></button>
       <button class="nav-btn ${state.currentView==='riwayat'?'active':''}" data-nav="riwayat">${ICONS.riwayat}<span>Riwayat</span></button>
       <button class="nav-btn ${state.currentView==='setting'?'active':''}" data-nav="setting">${ICONS.setting}<span>Setting</span></button>
     </div>
     <main id="main-view"></main>
-    <div class="toast" id="toast"></div>
   `;
+  bindRetry();
   root.querySelectorAll('[data-nav]').forEach(btn=>{
     btn.addEventListener('click', ()=> setView(btn.getAttribute('data-nav')));
   });
@@ -1303,7 +1595,7 @@ function renderInputView(mv){
         <p>Masukkan Nomor NIP untuk mulai menginput data penjualan. Data NIP hanya bisa didaftarkan atau diubah oleh admin di menu Setting.</p>
         <div class="field" style="text-align:left;">
           <label class="field-label">Nomor NIP</label>
-          <input type="text" inputmode="numeric" id="nip-input" placeholder="Masukkan Nomor NIP" value="${state.nipInput}">
+          <input type="text" inputmode="numeric" id="nip-input" placeholder="Masukkan Nomor NIP" value="${esc(state.nipInput)}">
         </div>
         <button class="btn-primary" id="nip-submit-btn">Masuk</button>
       </div>
@@ -1320,7 +1612,7 @@ function renderInputView(mv){
     <p class="section-sub">Catat Omzet dan Laba Bersih harian dari tiap jurusan.</p>
 
     <div class="staff-banner">
-      <div>Login sebagai <b>${state.loggedInStaff.nama}</b><br><span style="opacity:.7;">NIP ${state.loggedInStaff.nip}</span></div>
+      <div class="staff-id"><div class="staff-name">${esc(state.loggedInStaff.nama)}</div><div class="staff-nip">NIP ${esc(state.loggedInStaff.nip)}</div></div>
       <button class="btn-small" id="staff-logout-btn">Keluar</button>
     </div>
 
@@ -1346,7 +1638,7 @@ function renderInputView(mv){
         : `<div style="height:16px"></div>`}
 
       <div class="field">
-        <label class="field-label">Tanggal Input</label>
+        <label class="field-label">Tanggal Produksi</label>
         <input type="date" id="tanggal-input" class="${state.formErrors.tanggal?'has-error':''}" value="${state.form.tanggal}">
         ${state.formErrors.tanggal ? `<p class="field-error" id="error-tanggal">${state.formErrors.tanggal}</p>` : ''}
       </div>
@@ -1391,7 +1683,7 @@ function renderInputView(mv){
 function renderEntryBreakdownHtml(e){
   const parts = KATEGORI_POTONGAN.map(k=> `${k.short} ${entryFieldPercent(e,k.key)}% <b>${formatRp(entryFieldNominal(e,k.key))}</b>`);
   const petugas = e.namaPetugas
-    ? `Diinput oleh: <b>${e.namaPetugas}</b> (NIP ${e.nip})`
+    ? `Diinput oleh: <b>${esc(e.namaPetugas)}</b> (NIP ${esc(e.nip)})`
     : `Diinput oleh: <i>tidak tercatat</i>`;
   return `
     <div class="entry-figures">
@@ -1418,6 +1710,7 @@ function renderRiwayatView(mv){
       <div class="mode-tabs">
         <button class="mode-tab ${state.dlMode==='harian'?'active':''}" data-dlmode="harian">Riwayat Harian</button>
         <button class="mode-tab ${state.dlMode==='bulanan'?'active':''}" data-dlmode="bulanan">Riwayat Bulanan</button>
+        <button class="mode-tab ${state.dlMode==='rentang'?'active':''}" data-dlmode="rentang">Rentang Tanggal</button>
       </div>
       <div id="dl-controls"></div>
     </div>
@@ -1455,6 +1748,27 @@ function renderRiwayatView(mv){
       <button class="btn-primary" id="dl-preview-btn">Tampilkan Rekap Harian</button>
     `;
     document.getElementById('dl-tanggal').addEventListener('change', e=> setDlField('dlTanggal', e.target.value));
+  }else if(state.dlMode==='rentang'){
+    dlControls.innerHTML = `
+      <div class="field">
+        <label class="field-label">Dari Tanggal</label>
+        <input type="date" id="dl-dari" value="${state.dlDari}">
+      </div>
+      <div class="field">
+        <label class="field-label">Sampai Tanggal</label>
+        <input type="date" id="dl-sampai" value="${state.dlSampai}">
+      </div>
+      <div class="field">
+        <label class="field-label">Pilih Jurusan</label>
+        <select id="dl-jurusan">
+          <option value="semua" ${state.dlJurusan==='semua'?'selected':''}>Semua Jurusan</option>
+          ${JURUSAN.map(j=>`<option value="${j.key}" ${state.dlJurusan===j.key?'selected':''}>${j.label}</option>`).join('')}
+        </select>
+      </div>
+      <button class="btn-primary" id="dl-preview-btn">Tampilkan Rekap Rentang Tanggal</button>
+    `;
+    document.getElementById('dl-dari').addEventListener('change', e=> setDlField('dlDari', e.target.value));
+    document.getElementById('dl-sampai').addEventListener('change', e=> setDlField('dlSampai', e.target.value));
   }else{
     dlControls.innerHTML = `
       <div class="field">
@@ -1515,7 +1829,7 @@ function renderDlResult(resultEl){
   if(state.dlResult === null){ resultEl.innerHTML=''; return; }
   const { type, entries } = state.dlResult;
   if(entries.length === 0){
-    resultEl.innerHTML = `<div class="card empty-state">${ICONS.empty}<p>Tidak ada transaksi pada ${type==='harian'?'tanggal':'bulan'} tersebut.</p></div>`;
+    resultEl.innerHTML = `<div class="card empty-state">${ICONS.empty}<p>Tidak ada transaksi pada ${type==='harian'?'tanggal':type==='bulanan'?'bulan':'rentang tanggal'} tersebut.</p></div>`;
     return;
   }
   const jurusanList = state.dlJurusan==='semua' ? JURUSAN : [jMap[state.dlJurusan]];
@@ -1533,11 +1847,11 @@ function renderDlResult(resultEl){
   const grandUntung = entries.reduce((s,e)=>s+e.untung,0);
   const grandByKat = {};
   KATEGORI_POTONGAN.forEach(k=>{ grandByKat[k.key] = entries.reduce((s,e)=>s+entryFieldNominal(e,k.key),0); });
-  const label = type==='harian' ? formatTanggalPendek(state.dlTanggal) : formatBulanTahun(state.dlBulan);
+  const label = type==='harian' ? formatTanggalPendek(state.dlTanggal) : type==='bulanan' ? formatBulanTahun(state.dlBulan) : [formatTanggalPendek(state.dlDari), formatTanggalPendek(state.dlSampai)];
 
   resultEl.innerHTML = `
     <div class="card">
-      <div class="stamp">${stampSVG(label, type==='harian')}</div>
+      <div class="stamp">${stampSVG(label, type)}</div>
       <div style="overflow-x:auto;">
       <table class="rekap-table" style="min-width:680px;">
         <thead><tr><th>Jurusan</th><th>Trx</th><th>Omzet</th><th>Laba Bersih</th>${KATEGORI_POTONGAN.map(k=>`<th>${k.short}</th>`).join('')}</tr></thead>
@@ -1562,18 +1876,25 @@ function renderDlResult(resultEl){
       </table>
       </div>
       <div style="height:14px"></div>
-      <button class="btn-secondary" id="dl-download-btn">${ICONS.download} Unduh PDF ${type==='harian'?'Harian':'Bulanan'}</button>
-      <p class="hint">File PDF memuat rincian tiap transaksi beserta persentase dan nominal kelima pembagian Laba Bersih${type==='bulanan' ? ', lengkap dengan rekap harian yang dijumlahkan selama satu bulan.' : '.'}</p>
+      <button class="btn-secondary" id="dl-download-btn">${ICONS.download} Unduh PDF ${type==='harian'?'Harian':type==='bulanan'?'Bulanan':'Rentang Tanggal'}</button>
+      <div style="height:10px"></div>
+      <button class="btn-secondary" id="dl-excel-btn">${ICONS.download} Unduh Excel ${type==='harian'?'Harian':type==='bulanan'?'Bulanan':'Rentang Tanggal'}</button>
+      <p class="hint">File PDF dan Excel memuat rincian tiap transaksi beserta persentase dan nominal kelima pembagian Laba Bersih${type!=='harian' ? ', lengkap dengan rekap harian yang dijumlahkan selama periode tersebut.' : '.'}</p>
     </div>
   `;
   document.getElementById('dl-download-btn').addEventListener('click', ()=>{
     if(type==='harian') generateHarianPDF(state.dlTanggal, state.dlJurusan, entries);
-    else generateBulananPDF(state.dlBulan, state.dlJurusan, entries);
+    else if(type==='bulanan') generateBulananPDF(state.dlBulan, state.dlJurusan, entries);
+    else generateRentangPDF(state.dlDari, state.dlSampai, state.dlJurusan, entries);
   });
+  document.getElementById('dl-excel-btn').addEventListener('click', ()=> generateExcel(excelOptFor(type), state.dlJurusan, entries));
 }
 
-function stampSVG(label, isHarian){
-  const modeLabel = isHarian ? 'SKABIC · REKAP HARIAN' : 'SKABIC · REKAP BULANAN';
+function stampSVG(label, type){
+  const modeLabel = type==='harian' ? 'SKABIC · REKAP HARIAN' : type==='bulanan' ? 'SKABIC · REKAP BULANAN' : 'SKABIC · REKAP PERIODE';
+  const center = Array.isArray(label)
+    ? `<text text-anchor="middle" font-family="Manrope, sans-serif" font-weight="600" font-size="8" fill="var(--navy-deep)"><tspan x="60" y="56">${label[0]}</tspan><tspan x="60" y="66" font-size="6.5" font-weight="500">s/d</tspan><tspan x="60" y="76">${label[1]}</tspan></text>`
+    : `<text x="60" y="64" text-anchor="middle" font-family="Manrope, sans-serif" font-weight="600" font-size="10" fill="var(--navy-deep)">${label}</text>`;
   return `
   <svg viewBox="0 0 120 120">
     <circle cx="60" cy="60" r="54" fill="none" stroke="var(--gold)" stroke-width="2"/>
@@ -1582,7 +1903,7 @@ function stampSVG(label, isHarian){
     <text font-family="IBM Plex Mono, monospace" font-size="7" font-weight="600" fill="var(--gold)" letter-spacing="1.3">
       <textPath href="#arcTop" startOffset="50%" text-anchor="middle">${modeLabel}</textPath>
     </text>
-    <text x="60" y="64" text-anchor="middle" font-family="Manrope, sans-serif" font-weight="600" font-size="10" fill="var(--navy-deep)">${label}</text>
+    ${center}
   </svg>`;
 }
 
@@ -1618,7 +1939,7 @@ function renderSettingView(mv){
       <h4>${ICONS.database} Status Database</h4>
       <div class="db-status ${state.supabaseConnected?'connected':'disconnected'}">
         <span class="dot2"></span>
-        ${state.supabaseConnected ? 'Terhubung ke Supabase — data tersimpan di cloud dan bisa diakses dari perangkat mana pun.' : 'Belum terhubung ke Supabase — data masih tersimpan secara bawaan di aplikasi ini.'}
+        ${state.supabaseConnected ? 'Terhubung ke Supabase — data tersimpan di cloud dan bisa diakses dari perangkat mana pun.' + (state.lastSync ? ' Terakhir disinkronkan ' + state.lastSync.toLocaleTimeString('id-ID',{hour:'2-digit',minute:'2-digit',second:'2-digit'}) + '.' : '') : (state.supabaseConfigured ? 'GAGAL terhubung ke Supabase: ' + esc(state.connectError) : 'Belum terhubung ke Supabase — URL &amp; Key belum diisi di kode HTML.')}
       </div>
       <p class="hint">URL dan Anon Key Supabase diatur langsung di dalam kode HTML aplikasi (bukan dari sini).</p>
     </div>
@@ -1657,11 +1978,11 @@ function renderSettingView(mv){
       <div class="inline-row">
         <div class="field">
           <label class="field-label">Nomor NIP</label>
-          <input type="text" id="new-staff-nip" placeholder="Nomor NIP" value="${state.newStaffNip}">
+          <input type="text" id="new-staff-nip" placeholder="Nomor NIP" value="${esc(state.newStaffNip)}">
         </div>
         <div class="field">
           <label class="field-label">Nama Petugas</label>
-          <input type="text" id="new-staff-nama" placeholder="Nama lengkap" value="${state.newStaffNama}">
+          <input type="text" id="new-staff-nama" placeholder="Nama lengkap" value="${esc(state.newStaffNama)}">
         </div>
       </div>
       <button class="btn-secondary" id="add-staff-btn">Tambah Petugas</button>
@@ -1730,7 +2051,7 @@ function renderStaffList(container){
           </div>
           <div class="field">
             <label class="field-label">Nama Petugas</label>
-            <input type="text" class="staff-edit-nama" value="${f.nama}">
+            <input type="text" class="staff-edit-nama" value="${esc(f.nama)}">
           </div>
           <div class="edit-actions">
             <button class="btn-primary" data-staff-save="${s.id}" style="flex:1;">Simpan</button>
@@ -1742,7 +2063,7 @@ function renderStaffList(container){
     return `
       <div class="entry-row">
         <div class="entry-info">
-          <div class="entry-jname">${s.nama}</div>
+          <div class="entry-jname">${esc(s.nama)}</div>
           <div class="entry-figures">NIP: <b>${s.nip}</b></div>
         </div>
         <div class="entry-actions">
